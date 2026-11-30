@@ -202,12 +202,21 @@ function backfillLearnedCat() {
 }
 /* “CARTE X3768 14/10 APPLE…” → "14/10": the purchase date the bank prints in card labels */
 function cardOpDate(raw) { const m = String(raw || '').match(/CARTE\s+X\d+\s+(?:REMBT\s+|TRANSF\s+)?(\d{2}\/\d{2})/i); return m ? m[1] : null; }
-/* a card purchase that was imported as pending and again once booked (statement debited later than 10 days): keep the booked line */
+/* a payment sent by the iPhone Apple Pay Shortcut: its own date is the day you paid */
+function isApplePay(t) { return !!t && (!!t.ap || /^Apple Pay\b/.test(t.memo || '')); }
+/* the purchase days ("14/10") a line can stand for: the card date in the bank's label, or the Apple Pay day (±1 day for time zones) */
+function purchaseDays(t) {
+  const s = new Set(); for (const r of [t.rawPayee, t.bankRaw]) { const d = cardOpDate(r); if (d) s.add(d); }
+  if (isApplePay(t) && t.date) for (const k of [-1, 0, 1]) { const d = addDays(t.date, k); s.add(d.slice(8, 10) + '/' + d.slice(5, 7)); }
+  return s;
+}
+/* a card purchase that was imported as pending (or sent by Apple Pay) and again once booked (statement debited later than 10 days): keep the booked line */
 function mergeCardPendingDupes() {
   let n = 0; const drop = new Set();
   for (const b of A.tx) {
     if (!isBankImp(b) || b.pend || !b.rawPayee) continue; const op = cardOpDate(b.rawPayee); if (!op) continue;
-    const p = A.tx.find(t => t !== b && !drop.has(t.id) && t.acct === b.acct && t.pend && t.amount === b.amount && cardOpDate(t.rawPayee) === op && Math.abs(daysBetween(t.date, b.date)) <= 50);
+    // the pending line, or an Apple Pay line the bank never showed as pending: same amount, same purchase day
+    const p = A.tx.find(t => t !== b && !drop.has(t.id) && t.acct === b.acct && (t.pend || (isApplePay(t) && !isBankImp(t))) && t.amount === b.amount && purchaseDays(t).has(op) && Math.abs(daysBetween(t.date, b.date)) <= 50);
     if (!p) continue;
     // keep what you chose on the pending one (category, payee, memo, approval)
     if (p.cat && !b.cat) b.cat = p.cat; if (p.payee && (!b.payee || b.auto)) b.payee = p.payee; if (p.memo && !b.memo) b.memo = p.memo; if (p.approved) b.approved = true; if (p.splits && !b.splits) b.splits = p.splits; if (p.flag && !b.flag) b.flag = p.flag; delete b.auto;
@@ -373,15 +382,16 @@ function importRows(acct, rows, from) {
     const key0 = (r.pending ? 'ebp:' : 'eb:') + base;
     seen[key0] = (seen[key0] || 0) + 1; const key = r.fitid ? key0 : key0 + '|' + seen[key0];
     if (ids.has(key)) { if (r.pending) pendSeen.add(key); continue; }
+    // deferred cards are booked only when the monthly statement is debited (up to ~6 weeks later): match on the card's own purchase date too
+    const op = r.pending ? null : cardOpDate(r.payee);
     if (!r.pending) { // a card payment that was pending is now booked: update it instead of adding a duplicate
-      // deferred cards are booked only when the monthly statement is debited (up to ~6 weeks later): match on the card's own purchase date too
-      const op = cardOpDate(r.payee);
-      const pt = existing.find(t => t.pend && !used.has(t.id) && !/#\d+$/.test(t.importId || '') && legSum(t) === r.amount && (Math.abs(daysBetween(t.date, r.date)) <= 10 || (op && op === cardOpDate(t.rawPayee) && Math.abs(daysBetween(t.date, r.date)) <= 50)));
+      const pt = existing.find(t => t.pend && !used.has(t.id) && !/#\d+$/.test(t.importId || '') && legSum(t) === r.amount && (Math.abs(daysBetween(t.date, r.date)) <= 10 || (op && purchaseDays(t).has(op) && Math.abs(daysBetween(t.date, r.date)) <= 50)));
       if (pt) { const legs = txLegs(pt); legs.forEach((l, i) => { used.add(l.id); l.importId = key + (i ? '#' + (i + 1) : ''); l.pend = false; l.date = r.date; if (l.cleared === 'u') l.cleared = 'c'; }); ids.add(key); nm++; continue; }
     }
-    let match = existing.find(t => !isBankImp(t) && !t.pend && !used.has(t.id) && t.amount === r.amount && Math.abs(daysBetween(t.date, r.date)) <= 10);
+    // a line you typed or Apple Pay sent: same amount within 10 days, or (Apple Pay) the same purchase day on the card statement
+    let match = existing.find(t => !isBankImp(t) && !t.pend && !used.has(t.id) && t.amount === r.amount && (Math.abs(daysBetween(t.date, r.date)) <= 10 || (op && isApplePay(t) && purchaseDays(t).has(op) && Math.abs(daysBetween(t.date, r.date)) <= 50)));
     if (!match && !r.pending) { const pair = findPair(existing.filter(t => !isBankImp(t) && !used.has(t.id)), r); if (pair) { used.add(pair[1].id); pair[1].importId = key + '#2'; match = pair[0]; } }
-    if (match) { used.add(match.id); match.importId = key; if (r.pending) { match.pend = true; pendSeen.add(key); } else if (match.cleared === 'u') match.cleared = 'c'; nm++; continue; }
+    if (match) { used.add(match.id); match.importId = key; if (r.payee && !cardOpDate(match.rawPayee)) match.bankRaw = r.payee; if (r.pending) { match.pend = true; pendSeen.add(key); } else if (match.cleared === 'u') match.cleared = 'c'; nm++; continue; }
     const self = !r.pending && isSelfLabel(r.payee, acct);
     const ruled = payeeRuleApply(r.payee); const y = self ? getPayee(cleanPayee(r.payee)) : ruled && ruled !== r.payee ? getPayee(ruled) : (learnedPayee(r.payee) || L.payeeByName[(r.payee || '').toLowerCase()] || getPayee(cleanPayee(r.payee)));
     const acc = L.acct[acct]; const rc = !self && onBudget(acc) ? catForRaw(r.payee) : null; let cat = rc || (!self && y?.lastCat && L.cat[y.lastCat] && onBudget(acc) ? y.lastCat : null);
