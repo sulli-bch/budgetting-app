@@ -324,7 +324,7 @@ function txCommit(again) {
     if (!D.id && (freq !== 'never' || isFuture)) {
       A.plan.scheduled.push({ id: uid(), acct: draft.acct, payee: D.payee, cat: draft.cat, memo: draft.memo, amount: draft.amount, transferAcct: draft.transferAcct, splits: draft.splits, freq, next: D.date, flag: D.flag });
       runScheduled();
-    } else saveTx(draft);
+    } else { saveTx(draft); const t = D.id && A.tx.find(x => x.id === D.id); if (t) for (const l of txLegs(t)) if (l !== t && l.cleared !== 'r' && t.cleared !== 'r') l.cleared = t.cleared; } // a split is cleared as a whole
     A.ui.lastAcct = draft.acct;
   });
   if (again) { const keep = { acct: D.acct, date: D.date, kind: D.kind }; closeSheet(); txSheet(null, keep); } else closeSheet();
