@@ -272,6 +272,7 @@ button.li:hover{background:var(--surface-2)}
 .clr.r{color:var(--good)} .clr.r::before{display:none}
 .clr svg{width:14px; height:14px}
 .clr:hover::before{border-color:var(--good)}
+.clrbox{display:inline-flex;align-items:center;gap:6px;flex:none;vertical-align:middle} .btn.apv{min-height:0;height:26px;padding:0 10px;font-size:12.5px} .yrow .btn.apv{align-self:flex-start;flex:none}
 .flag{width:8px; height:28px; border-radius:4px; flex:none}
 .chk{width:22px; height:22px; accent-color:var(--accent); flex:none}
 .day{font-size:12px; font-weight:800; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); padding:14px 4px 6px}
@@ -2088,17 +2089,22 @@ function viewRegister() {
   }
   return h + `</div>`;
 }
-function clrBtn(t) {
-  return t.approved === false ? `<button class="btn sm pri" data-a="approve" data-id="${t.id}">Approve</button>` :
-    `<button class="clr ${t.cleared}" data-a="clr" data-id="${t.id}" aria-label="${t.cleared === 'u' ? 'Uncleared' : t.cleared === 'c' ? 'Cleared' : 'Reconciled'}">${t.cleared === 'r' ? I.lock : '<span>C</span>'}</button>`;
+/* C (cleared) is always shown, like YNAB; approving is a separate button next to it. A split is cleared only when all its parts are. */
+function legsClr(legs) { return legs.every(l => l.cleared === 'r') ? 'r' : legs.every(l => l.cleared !== 'u') ? 'c' : 'u'; }
+function clrOnly(t, st) {
+  st = st || t.cleared;
+  return `<button class="clr ${st}" data-a="clr" data-id="${t.id}" aria-label="${st === 'u' ? 'Uncleared' : st === 'c' ? 'Cleared' : 'Reconciled'}" title="${st === 'u' ? 'Uncleared: tap when it shows on your bank statement' : st === 'c' ? 'Cleared: shows on your bank statement' : 'Reconciled'}">${st === 'r' ? I.lock : '<span>C</span>'}</button>`;
 }
+function apvBtn(id, grp) { return `<button class="btn sm pri apv" data-a="${grp ? 'grpApprove' : 'approve'}" data-id="${id}" title="Approve: you checked this transaction">Approve</button>`; }
+function clrBtn(t) { return `<span class="clrbox">${t.approved === false ? apvBtn(t.id) : ''}${clrOnly(t)}</span>`; }
+function grpClrBtn(legs) { const lead = legs[0]; return `<span class="clrbox">${legs.some(l => l.approved === false) ? apvBtn(lead.id, true) : ''}${clrOnly(lead, legsClr(legs))}</span>`; }
 function txTr(t, all, runBal) {
   if (t._legs) {
     const rv = regView(), lead = t._legs[0];
     const head = `<tr data-tid="${lead.id}" data-a="grpEdit" data-id="${lead.id}" class="rowclick ${t._legs.some(l => l.approved === false) ? 'unapproved' : ''}">
       ${selOn() ? `<td><input type="checkbox" class="chk" data-c="selTx" data-id="${lead.id}" ${A.ui.selected.has(lead.id) ? 'checked' : ''} aria-label="Select"></td>` : ''}${rv.flags ? '<td></td>' : ''}${all ? `<td class="ellip" style="max-width:150px">${esc(L.acct[lead.acct]?.name || '')}</td>` : ''}
       <td class="num">${fmtDate(lead.date)}</td><td><strong>${esc(legPayee(t._legs))}</strong></td><td class="muted">Split (${t._legs.length})</td><td class="muted ellip" style="max-width:200px">${esc(lead.memo || '')}</td>
-      <td class="r num">${t.amount < 0 ? fmt(-t.amount) : ''}</td><td class="r num amt-pos">${t.amount > 0 ? fmt(t.amount) : ''}</td>${runBal != null ? `<td class="r num muted">${fmt(runBal)}</td>` : ''}<td class="r">${t._legs.some(l => l.approved === false) ? `<button class="btn sm pri" data-a="grpApprove" data-id="${lead.id}">Approve</button>` : clrBtn(lead)}</td></tr>`;
+      <td class="r num">${t.amount < 0 ? fmt(-t.amount) : ''}</td><td class="r num amt-pos">${t.amount > 0 ? fmt(t.amount) : ''}</td>${runBal != null ? `<td class="r num muted">${fmt(runBal)}</td>` : ''}<td class="r">${grpClrBtn(t._legs)}</td></tr>`;
     return head + t._legs.map(l => `<tr class="leg rowclick" data-a="txEditSheet" data-id="${l.id}">${selOn() ? '<td></td>' : ''}${rv.flags ? '<td></td>' : ''}${all ? '<td></td>' : ''}<td></td><td></td><td class="leg-c">↳ ${esc(legLabel(l))}</td><td class="muted">${esc(l.memo || '')}</td><td class="r num muted">${l.amount < 0 ? fmt(-l.amount) : ''}</td><td class="r num muted">${l.amount > 0 ? fmt(l.amount) : ''}</td>${runBal != null ? '<td></td>' : ''}<td></td></tr>`).join('');
   }
   const cl = txCatLabel(t); const need = cl === 'Category Needed';
@@ -2120,7 +2126,7 @@ function txRow(t, showAcct, runBal) {
     return `<div data-tid="${lead.id}" class="tx ${t._legs.some(l => l.approved === false) ? 'unapproved' : ''}">
       <button class="main-b" data-a="grpEdit" data-id="${lead.id}"><span class="p ellip">${esc(legPayee(t._legs))}</span><span class="legchips">${t._legs.map(l => `<span class="legchip">${esc(legLabel(l))} <b class="num">${fmt(l.amount)}</b></span>`).join('')}</span></button>
       <div><div class="a ${t.amount > 0 ? 'amt-pos' : ''}">${t.amount > 0 ? '+' : ''}${fmt(t.amount)}</div>${runBal != null ? `<div class="rb num">${fmt(runBal)}</div>` : ''}</div>
-      ${t._legs.some(l => l.approved === false) ? `<button class="btn sm pri" data-a="grpApprove" data-id="${lead.id}">Approve</button>` : clrBtn(lead)}</div>`; }
+      ${grpClrBtn(t._legs)}</div>`; }
   if (!DESK()) return txRowY(t, showAcct, runBal);
   let c = txCatLabel(t); const todo = c === 'Category Needed';
   if (showAcct) c = (L.acct[t.acct]?.name || '') + (c ? ' · ' + c : '');
@@ -2139,7 +2145,7 @@ function txRowY(t, showAcct, runBal) {
   const chip = todo ? 'Category Needed' : inc ? 'Income: Ready to Assign' : (t.transferAcct && !c ? trLabel(t.transferAcct, t.acct) : (c || ''));
   const chipIco = todo ? ico('<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 13h4l1 3h6l1-3h4"/>') : inc ? NAVF.plan : '';
   const st = t.pend ? `<span class="ystat pend" aria-label="Pending">${ico('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>')}</span>`
-    : t.approved === false ? '' : `<button class="ystat ${t.cleared}" data-a="clr" data-id="${t.id}" aria-label="${t.cleared === 'u' ? 'Uncleared' : t.cleared === 'c' ? 'Cleared' : 'Reconciled'}">${t.cleared === 'r' ? I.lock : 'C'}</button>`;
+    : `${t.approved === false ? apvBtn(t.id) : ''}<button class="ystat ${t.cleared}" data-a="clr" data-id="${t.id}" aria-label="${t.cleared === 'u' ? 'Uncleared' : t.cleared === 'c' ? 'Cleared' : 'Reconciled'}">${t.cleared === 'r' ? I.lock : 'C'}</button>`;
   return `<div data-tid="${t.id}" class="tx yrow ${t.approved === false ? 'unapproved' : ''} ${todo ? 'need' : ''} ${t.pend ? 'pend' : ''}">
     ${A.ui.select ? `<input type="checkbox" class="chk" data-c="selTx" data-id="${t.id}" ${A.ui.selected.has(t.id) ? 'checked' : ''} aria-label="Select">` : ''}
     ${t.flag ? `<span class="flag" style="background:var(--flag-${t.flag})"></span>` : ''}
@@ -2588,7 +2594,7 @@ function txCommit(again) {
     if (!D.id && (freq !== 'never' || isFuture)) {
       A.plan.scheduled.push({ id: uid(), acct: draft.acct, payee: D.payee, cat: draft.cat, memo: draft.memo, amount: draft.amount, transferAcct: draft.transferAcct, splits: draft.splits, freq, next: D.date, flag: D.flag });
       runScheduled();
-    } else saveTx(draft);
+    } else { saveTx(draft); const t = D.id && A.tx.find(x => x.id === D.id); if (t) for (const l of txLegs(t)) if (l !== t && l.cleared !== 'r' && t.cleared !== 'r') l.cleared = t.cleared; } // a split is cleared as a whole
     A.ui.lastAcct = draft.acct;
   });
   if (again) { const keep = { acct: D.acct, date: D.date, kind: D.kind }; closeSheet(); txSheet(null, keep); } else closeSheet();
@@ -4400,7 +4406,7 @@ const ACT = {
   regFilter: el => { A.ui.regFilter = el.dataset.f; render(); },
   more: () => { A.ui.regLimit = (A.ui.regLimit || 150) + 300; render._keepScroll = true; render(); },
   toggleSelect: () => { A.ui.select = !A.ui.select; A.ui.selected.clear(); render._keepScroll = true; render(); },
-  clr: el => { const t = A.tx.find(x => x.id === el.dataset.id); if (!t || t.cleared === 'r') { if (t) toast('Reconciled transaction: edit it to unlock'); return; } render._keepScroll = true; const v = t.cleared === 'u' ? 'c' : 'u'; mutate(v === 'c' ? 'Cleared' : 'Uncleared', () => { for (const l of txLegs(t)) if (l.cleared !== 'r') l.cleared = v; }, { silent: true }); },
+  clr: el => { const t = A.tx.find(x => x.id === el.dataset.id); if (!t || t.cleared === 'r') { if (t) toast('Reconciled transaction: edit it to unlock'); return; } render._keepScroll = true; const v = legsClr(txLegs(t)) === 'u' ? 'c' : 'u'; mutate(v === 'c' ? 'Cleared' : 'Uncleared', () => { for (const l of txLegs(t)) if (l.cleared !== 'r') l.cleared = v; }, { silent: true }); },
   approve: el => { const t = A.tx.find(x => x.id === el.dataset.id); if (!t) return; if (!t.cat && !t.splits && onBudget(L.acct[t.acct]) && !t.transferAcct) { txSheet(t.id); return; } render._keepScroll = true; mutate('Transaction approved', () => { t.approved = true; }, { silent: true }); },
   newTx: () => { closeSheet(); if (DESK() && A.view !== 'plan' && A.acct && $('.rtable')) { A.ui.inl = { id: 'new', acct: A.acct === 'all' ? null : A.acct }; render._keepScroll = true; render(); setTimeout(() => $('#inlPayee')?.focus(), 30); return; } txSheet(null); },
   txEdit: (el, e) => { if (e && e.target && e.target.closest && e.target.closest('input,select,textarea,label,tr.inl')) return; if (DESK() && el.closest && el.closest('.rtable')) { const t = A.tx.find(x => x.id === el.dataset.id); if (t && !(t.splits && t.splits.length)) { A.ui.inl = { id: t.id }; render._keepScroll = true; render(); setTimeout(() => $('#inlPayee')?.select(), 30); return; } } txSheet(el.dataset.id); },
