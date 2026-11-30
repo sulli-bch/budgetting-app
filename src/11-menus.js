@@ -279,7 +279,7 @@ async function applePayPull() {
         const y = (typeof learnedPayee === 'function' && learnedPayee(raw)) || getPayee(typeof cleanPayee === 'function' ? cleanPayee(raw) : raw);
         const cat = y.lastCat && L.cat[y.lastCat] ? y.lastCat : null;
         // imported straight away: approved when the category is known, left to categorize otherwise; no sheet pops up
-        const t = { id: uid(), acct, date: isoOf(new Date(it.at || Date.now())), payee: y.id, cat, memo: 'Apple Pay' + (it.card ? ' · ' + it.card : ''), amount: amt, cleared: 'u', flag: null, approved: !!cat, rawPayee: raw };
+        const t = { id: uid(), acct, date: isoOf(new Date(it.at || Date.now())), payee: y.id, cat, memo: 'Apple Pay' + (it.card ? ' · ' + it.card : ''), amount: amt, cleared: 'u', flag: null, approved: !!cat, rawPayee: raw, ap: true };
         A.tx.push(t); n++; if (!cat) todo++;
       }
       if (!n) return false;
