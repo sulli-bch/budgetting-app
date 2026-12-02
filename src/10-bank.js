@@ -214,7 +214,7 @@ function purchaseDays(t) {
 function mergeCardPendingDupes() {
   let n = 0; const drop = new Set();
   for (const b of A.tx) {
-    if (!isBankImp(b) || b.pend || !b.rawPayee) continue; const op = cardOpDate(b.rawPayee); if (!op) continue;
+    if (!isBankImp(b) || b.pend || !b.rawPayee || b.hand) continue; // a line you added by hand is its own purchase const op = cardOpDate(b.rawPayee); if (!op) continue;
     // the pending line, or an Apple Pay line the bank never showed as pending: same amount, same purchase day
     const p = A.tx.find(t => t !== b && !drop.has(t.id) && t.acct === b.acct && (t.pend || (isApplePay(t) && !isBankImp(t))) && t.amount === b.amount && purchaseDays(t).has(op) && Math.abs(daysBetween(t.date, b.date)) <= 50);
     if (!p) continue;
@@ -371,7 +371,10 @@ function alignLegs() {
     for (const x of l.slice(1)) { if (x.cleared !== lead.cleared && x.cleared !== 'r') { x.cleared = lead.cleared; n++; } if (!!x.pend !== !!lead.pend) { if (lead.pend) x.pend = true; else delete x.pend; n++; } if (x.date !== lead.date) { x.date = lead.date; n++; } } }
   return n;
 }
-function importRows(acct, rows, from) {
+// opts.add: the user adds these exact bank lines by hand (“Find the difference” → Add): each one becomes a new
+// transaction, never merged with an existing line by amount, and the account's other pending lines are left alone
+function importRows(acct, rows, from, opts) {
+  const add = !!opts?.add;
   const existing = A.tx.filter(t => t.acct === acct);
   const ids = new Set([...existing.map(t => t.importId).filter(Boolean), ...(A.plan.ignoredImp || [])]); const used = new Set(), pendSeen = new Set();
   let nn = 0, nm = 0; const seen = {};
@@ -381,7 +384,11 @@ function importRows(acct, rows, from) {
     const base = r.fitid ? r.fitid : `${r.date}|${r.amount}|${(r.payee || '').toLowerCase()}|${(r.memo || '').toLowerCase()}`;
     const key0 = (r.pending ? 'ebp:' : 'eb:') + base;
     seen[key0] = (seen[key0] || 0) + 1; const key = r.fitid ? key0 : key0 + '|' + seen[key0];
-    if (ids.has(key)) { if (r.pending) pendSeen.add(key); continue; }
+    if (ids.has(key) && !add) { if (r.pending) pendSeen.add(key); continue; }
+    if (add) { // never merge, never skip: you asked for this line
+      let k = key, n = 1; while (ids.has(k)) k = key + '|add' + (++n);
+      pushBankRow(acct, r, k).hand = true; ids.add(k); nn++; continue;
+    }
     // deferred cards are booked only when the monthly statement is debited (up to ~6 weeks later): match on the card's own purchase date too
     const op = r.pending ? null : cardOpDate(r.payee);
     if (!r.pending) { // a card payment that was pending is now booked: update it instead of adding a duplicate
@@ -392,17 +399,22 @@ function importRows(acct, rows, from) {
     let match = existing.find(t => !isBankImp(t) && !t.pend && !used.has(t.id) && t.amount === r.amount && (Math.abs(daysBetween(t.date, r.date)) <= 10 || (op && isApplePay(t) && purchaseDays(t).has(op) && Math.abs(daysBetween(t.date, r.date)) <= 50)));
     if (!match && !r.pending) { const pair = findPair(existing.filter(t => !isBankImp(t) && !used.has(t.id)), r); if (pair) { used.add(pair[1].id); pair[1].importId = key + '#2'; match = pair[0]; } }
     if (match) { used.add(match.id); match.importId = key; if (r.payee && !cardOpDate(match.rawPayee)) match.bankRaw = r.payee; if (r.pending) { match.pend = true; pendSeen.add(key); } else if (match.cleared === 'u') match.cleared = 'c'; nm++; continue; }
-    const self = !r.pending && isSelfLabel(r.payee, acct);
-    const ruled = payeeRuleApply(r.payee); const y = self ? getPayee(cleanPayee(r.payee)) : ruled && ruled !== r.payee ? getPayee(ruled) : (learnedPayee(r.payee) || L.payeeByName[(r.payee || '').toLowerCase()] || getPayee(cleanPayee(r.payee)));
-    const acc = L.acct[acct]; const rc = !self && onBudget(acc) ? catForRaw(r.payee) : null; let cat = rc || (!self && y?.lastCat && L.cat[y.lastCat] && onBudget(acc) ? y.lastCat : null);
-    if (!cat && !self && r.amount > 0 && onBudget(acc) && !isCredit(acc)) cat = 'rta';
-    A.tx.push({ id: uid(), acct, date: r.date, payee: y?.id || null, cat, memo: r.memo || '', amount: r.amount, cleared: r.pending ? 'u' : 'c', flag: null, approved: false, importId: key, rawPayee: r.payee, ...(cat && cat !== 'rta' ? { auto: true } : {}), ...(self ? { self: true } : {}), ...(r.pending ? { pend: true } : {}) });
+    pushBankRow(acct, r, key);
     if (r.pending) pendSeen.add(key);
     ids.add(key); nn++;
   }
+  if (add) return { nn, nm }; // a hand-picked line says nothing about the other pending lines: keep them
   // pending payments the bank no longer reports (cancelled) disappear, unless you already approved them
   for (const t of existing) if (t.pend && !used.has(t.id) && !pendSeen.has((t.importId || '').replace(/#\d+$/, '')) && !t.approved && (!from || t.date >= from)) { const i = A.tx.indexOf(t); if (i >= 0) A.tx.splice(i, 1); }
   return { nn, nm };
+}
+function pushBankRow(acct, r, key) { // a new, unapproved transaction from one bank line
+  const self = !r.pending && isSelfLabel(r.payee, acct);
+  const ruled = payeeRuleApply(r.payee); const y = self ? getPayee(cleanPayee(r.payee)) : ruled && ruled !== r.payee ? getPayee(ruled) : (learnedPayee(r.payee) || L.payeeByName[(r.payee || '').toLowerCase()] || getPayee(cleanPayee(r.payee)));
+  const acc = L.acct[acct]; const rc = !self && onBudget(acc) ? catForRaw(r.payee) : null; let cat = rc || (!self && y?.lastCat && L.cat[y.lastCat] && onBudget(acc) ? y.lastCat : null);
+  if (!cat && !self && r.amount > 0 && onBudget(acc) && !isCredit(acc)) cat = 'rta';
+  const t = { id: uid(), acct, date: r.date, payee: y?.id || null, cat, memo: r.memo || '', amount: r.amount, cleared: r.pending ? 'u' : 'c', flag: null, approved: false, importId: key, rawPayee: r.payee, ...(cat && cat !== 'rta' ? { auto: true } : {}), ...(self ? { self: true } : {}), ...(r.pending ? { pend: true } : {}) };
+  A.tx.push(t); return t;
 }
 let bankBusy = false;
 async function bankSync(manual) {
