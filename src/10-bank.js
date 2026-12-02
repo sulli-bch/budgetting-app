@@ -210,11 +210,12 @@ function purchaseDays(t) {
   if (isApplePay(t) && t.date) for (const k of [-1, 0, 1]) { const d = addDays(t.date, k); s.add(d.slice(8, 10) + '/' + d.slice(5, 7)); }
   return s;
 }
-/* a card purchase that was imported as pending (or sent by Apple Pay) and again once booked (statement debited later than 10 days): keep the booked line */
+/* a card purchase that was imported as pending (or sent by Apple Pay) and again once booked (statement debited later than 10 days): keep the booked line.
+   A line you added by hand (b.hand, “Find the difference” → Add) is its own purchase: never merged */
 function mergeCardPendingDupes() {
   let n = 0; const drop = new Set();
   for (const b of A.tx) {
-    if (!isBankImp(b) || b.pend || !b.rawPayee || b.hand) continue; // a line you added by hand is its own purchase const op = cardOpDate(b.rawPayee); if (!op) continue;
+    if (!isBankImp(b) || b.pend || !b.rawPayee || b.hand) continue; const op = cardOpDate(b.rawPayee); if (!op) continue;
     // the pending line, or an Apple Pay line the bank never showed as pending: same amount, same purchase day
     const p = A.tx.find(t => t !== b && !drop.has(t.id) && t.acct === b.acct && (t.pend || (isApplePay(t) && !isBankImp(t))) && t.amount === b.amount && purchaseDays(t).has(op) && Math.abs(daysBetween(t.date, b.date)) <= 50);
     if (!p) continue;
